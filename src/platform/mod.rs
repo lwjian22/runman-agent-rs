@@ -43,6 +43,13 @@ pub struct Timing {
     pub backoff_base: Duration,
     pub backoff_max: Duration,
     pub connect_timeout: Duration,
+    /// Bound on the whole connect phase: TCP + TLS + HTTP/2 handshake and
+    /// the `Connect` call up to its response headers. tonic's
+    /// `connect_timeout` covers only the TCP connect, so without this a
+    /// stalled TLS handshake or a stream the platform never answers hangs the
+    /// reconnect forever. The platform sends headers with its first ping
+    /// (15 s), so this must stay above that.
+    pub open_timeout: Duration,
 }
 
 impl Default for Timing {
@@ -55,6 +62,7 @@ impl Default for Timing {
             backoff_base: Duration::from_secs(5),
             backoff_max: Duration::from_secs(300),
             connect_timeout: Duration::from_secs(15),
+            open_timeout: Duration::from_secs(30),
         }
     }
 }
@@ -254,29 +262,18 @@ impl Agent {
         shutdown: &CancellationToken,
         connected: &mut bool,
     ) -> Result<()> {
-        let mut endpoint = Endpoint::from_shared(cfg.platform_url.clone())
-            .context("invalid platform_url")?
-            .connect_timeout(self.timing.connect_timeout)
-            .http2_keep_alive_interval(Duration::from_secs(30))
-            .keep_alive_timeout(Duration::from_secs(10))
-            .keep_alive_while_idle(true);
-        if cfg.platform_url.starts_with("https://") {
-            endpoint = endpoint.tls_config(ClientTlsConfig::new().with_webpki_roots())?;
-        }
-        let channel = endpoint.connect().await.context("connect platform")?;
-        let mut client = AgentGatewayClient::new(channel);
-
         let (tx, rx) = mpsc::channel::<AgentEnvelope>(256);
-        let mut request = tonic::Request::new(ReceiverStream::new(rx));
-        let auth = format!("Bearer {}", cfg.token)
-            .parse()
-            .map_err(|_| anyhow!("token is not a valid header value"))?;
-        request.metadata_mut().insert("authorization", auth);
-        let mut inbound = client
-            .connect(request)
-            .await
-            .context("open stream")?
-            .into_inner();
+        let open = self.open_stream(cfg, rx);
+        let mut inbound = tokio::select! {
+            _ = shutdown.cancelled() => return Ok(()),
+            _ = self.reconnect.notified() => return Err(anyhow!("reconnect requested")),
+            r = tokio::time::timeout(self.timing.open_timeout, open) => match r {
+                Ok(r) => r?,
+                Err(_) => return Err(anyhow!(
+                    "connect platform: no response within {:?}", self.timing.open_timeout
+                )),
+            },
+        };
 
         debug!("stream opened to {}", cfg.platform_url);
         self.link.set(tx.clone());
@@ -323,6 +320,36 @@ impl Agent {
         consoles.close_all();
         self.link.clear_if(&tx);
         result
+    }
+
+    async fn open_stream(
+        &self,
+        cfg: &config::Config,
+        rx: mpsc::Receiver<AgentEnvelope>,
+    ) -> Result<tonic::Streaming<PlatformEnvelope>> {
+        let mut endpoint = Endpoint::from_shared(cfg.platform_url.clone())
+            .context("invalid platform_url")?
+            .connect_timeout(self.timing.connect_timeout)
+            .tcp_keepalive(Some(Duration::from_secs(30)))
+            .http2_keep_alive_interval(Duration::from_secs(30))
+            .keep_alive_timeout(Duration::from_secs(10))
+            .keep_alive_while_idle(true);
+        if cfg.platform_url.starts_with("https://") {
+            endpoint = endpoint.tls_config(ClientTlsConfig::new().with_webpki_roots())?;
+        }
+        let channel = endpoint.connect().await.context("connect platform")?;
+        let mut client = AgentGatewayClient::new(channel);
+
+        let mut request = tonic::Request::new(ReceiverStream::new(rx));
+        let auth = format!("Bearer {}", cfg.token)
+            .parse()
+            .map_err(|_| anyhow!("token is not a valid header value"))?;
+        request.metadata_mut().insert("authorization", auth);
+        Ok(client
+            .connect(request)
+            .await
+            .context("open stream")?
+            .into_inner())
     }
 
     async fn dispatch(

@@ -70,6 +70,7 @@ fn fast() -> Timing {
         backoff_base: Duration::from_millis(50),
         backoff_max: Duration::from_millis(200),
         connect_timeout: Duration::from_secs(2),
+        open_timeout: Duration::from_secs(2),
     }
 }
 
@@ -439,4 +440,36 @@ async fn console_on_unknown_vm_reports_error() {
         })
         .await;
     assert!(reason.contains("not found"), "{reason}");
+}
+
+#[tokio::test]
+async fn stalled_connect_times_out_and_retries() {
+    // Accepts TCP but never speaks HTTP/2: the reconnect must not hang.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let accepted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = accepted.clone();
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((sock, _)) = listener.accept().await {
+            count.fetch_add(1, Ordering::SeqCst);
+            held.push(sock);
+        }
+    });
+    let cfg = Config {
+        platform_url: url,
+        token: "token-0123456789".into(),
+        ..Config::default()
+    };
+    let timing = Timing {
+        open_timeout: Duration::from_millis(300),
+        ..fast()
+    };
+    let agent = Agent::new(Store::in_memory(cfg), Fake::new().services(), timing);
+    let shutdown = CancellationToken::new();
+    tokio::spawn(agent.clone().run(shutdown.clone()));
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    shutdown.cancel();
+    assert!(accepted.load(Ordering::SeqCst) >= 2, "agent did not retry");
+    assert!(agent.status().last_error.contains("no response within"));
 }
