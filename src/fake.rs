@@ -28,6 +28,7 @@ pub struct Fake {
     pub wg: Mutex<Vec<proto::WgBindDesired>>,
     pub create_calls: AtomicUsize,
     pub wg_reconciles: AtomicUsize,
+    pub reset_traffic_calls: AtomicUsize,
     /// Artificial latency for create/reinstall (exercises in-flight replay).
     pub create_delay: Mutex<Duration>,
     next_port: Mutex<u16>,
@@ -106,6 +107,12 @@ impl Instances for Fake {
 
     async fn reset_password(&self, id: &VmId, password: &str) -> Result<()> {
         self.with_instance(id, |i| i.spec.root_password = password.to_owned())
+    }
+
+    async fn reset_traffic(&self, id: &VmId) -> Result<()> {
+        self.with_instance(id, |_| ())?;
+        self.reset_traffic_calls.fetch_add(1, Ordering::SeqCst);
+        Ok(())
     }
 
     async fn list(&self) -> Result<Vec<proto::VmSummary>> {

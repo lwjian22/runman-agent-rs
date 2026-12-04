@@ -28,6 +28,9 @@ pub trait Instances: Send + Sync {
     /// Deleting an unknown instance succeeds.
     async fn delete(&self, id: &VmId) -> Result<()>;
     async fn reset_password(&self, id: &VmId, password: &str) -> Result<()>;
+    /// Clear the current billing period's traffic counters while preserving
+    /// lifetime totals and the raw interface counters used for deltas.
+    async fn reset_traffic(&self, id: &VmId) -> Result<()>;
     /// Runtime summaries (status, usage, IPs, traffic counters) for heartbeats.
     async fn list(&self) -> Result<Vec<proto::VmSummary>>;
     async fn images(&self) -> Result<Vec<proto::OsImageInfo>>;

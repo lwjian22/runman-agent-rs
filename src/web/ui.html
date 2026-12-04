@@ -327,7 +327,7 @@ async function loadInstances() {
           ${i.status === 'running'
             ? `<button class="btn" data-act="console">终端</button><button class="btn" data-act="restart">重启</button><button class="btn" data-act="stop">关机</button><button class="btn danger" data-act="force_stop">强制关机</button>`
             : `<button class="btn primary" data-act="start">开机</button>`}
-          <button class="btn" data-act="password">改密码</button><button class="btn" data-act="log">日志</button><button class="btn" data-act="chart">图表</button>
+          <button class="btn" data-act="password">改密码</button><button class="btn" data-act="reset-traffic">重置流量</button><button class="btn" data-act="log">日志</button><button class="btn" data-act="chart">图表</button>
           ${standalone() ? '<button class="btn" data-act="reinstall">重装</button><button class="btn danger" data-act="delete">删除</button>' : ''}
         </div></td></tr>`).join('')}
     </table></div>`;
@@ -365,6 +365,10 @@ $('#tab-instances').addEventListener('click', async e => {
     if (act === 'password') {
       const pw = prompt('新的 root 密码'); if (!pw) return;
       await api(`/api/instances/${id}/password`, { method: 'POST', body: { password: pw } }); toast('root 密码已更新');
+    } else if (act === 'reset-traffic') {
+      if (!confirm('确定清零该实例本周期的流量统计？累计总流量不会变化。')) return;
+      b.disabled = true;
+      await api(`/api/instances/${id}/reset-traffic`, { method: 'POST' }); toast('本周期流量已清零');
     } else if (act === 'reinstall') {
       const os = prompt(`重装为哪个系统？（${node.images.map(i => i.id).join(' / ')}）\n磁盘上的数据将全部清除。`, node.images[0]?.id || '');
       if (!os) return;

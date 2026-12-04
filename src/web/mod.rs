@@ -148,6 +148,7 @@ impl Web {
             .route("/api/wg/{resource}", axum::routing::delete(delete_wg))
             .route("/api/instances/{id}/power", post(power))
             .route("/api/instances/{id}/password", post(reset_password))
+            .route("/api/instances/{id}/reset-traffic", post(reset_traffic))
             .route("/api/instances/{id}/console-log", get(console_log))
             .route("/api/instances/{id}/tty", get(tty))
             .route("/api/settings", get(get_settings).put(put_settings))
@@ -522,6 +523,16 @@ async fn reset_password(
         .reset_password(&id, &req.password)
         .await?;
     info!("panel: reset root password of {id}");
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn reset_traffic(
+    State(web): State<Arc<Web>>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let id = vm(&id)?;
+    web.services.instances.reset_traffic(&id).await?;
+    info!("panel: reset monthly traffic of {id}");
     Ok(Json(json!({ "ok": true })))
 }
 

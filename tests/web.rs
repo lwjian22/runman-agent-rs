@@ -257,6 +257,20 @@ async fn mutations_need_the_csrf_header() {
             .values()
             .all(|i| i.spec.root_password == "New-root-1")
     );
+
+    let r = c
+        .post(format!("{}/api/instances/{VM}/reset-traffic", p.base))
+        .header("X-Runman", "1")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(
+        p.fake
+            .reset_traffic_calls
+            .load(std::sync::atomic::Ordering::SeqCst),
+        1
+    );
 }
 
 #[tokio::test]

@@ -1080,6 +1080,21 @@ impl Instances for Runtime {
         }
     }
 
+    async fn reset_traffic(&self, id: &VmId) -> Result<()> {
+        let _g = self.lock_vm(id.as_str()).await;
+        self.require(id)?;
+        // Sampling and schedule changes also hold this guard while rewriting
+        // traffic.json, so a concurrent sample cannot put the old counters
+        // back immediately after the manual reset.
+        let _schedule = self.traffic_schedule();
+        let mut traffic = self.load_traffic(id.as_str());
+        traffic.month_in = 0;
+        traffic.month_out = 0;
+        self.save_traffic(id.as_str(), &traffic);
+        info!("instance {id}: reset monthly traffic");
+        Ok(())
+    }
+
     async fn list(&self) -> Result<Vec<proto::VmSummary>> {
         let schedule = *self.traffic_schedule();
         let now = unix_now();
